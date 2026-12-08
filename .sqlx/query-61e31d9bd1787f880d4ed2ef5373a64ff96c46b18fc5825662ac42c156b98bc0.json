@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                                            INSERT INTO channels (name, private)\n                                            VALUES ($1, $2)\n                                            ON CONFLICT (name) DO NOTHING\n                                        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "61e31d9bd1787f880d4ed2ef5373a64ff96c46b18fc5825662ac42c156b98bc0"
+}

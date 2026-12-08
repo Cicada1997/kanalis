@@ -1,0 +1,78 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n                WITH recent_messages AS (\n                    SELECT \n                        msg.id, \n                        u.username AS name, \n                        msg.channel_id, \n                        msg.timestamp, \n                        msg.content\n                    FROM messages AS msg\n                    INNER JOIN channels AS ch ON ch.id = msg.channel_id\n                    LEFT JOIN channel_members AS ch_members \n                        ON ch_members.channel_id = ch.id\n                        AND ch_members.user_id = $1\n                    INNER JOIN users AS u ON u.user_id = msg.author_id\n                    WHERE msg.channel_id = $2\n                    AND (ch_members.access = true OR ch.private = false)\n                    AND ($3::bigint IS NULL OR msg.timestamp < (\n                        SELECT timestamp FROM messages WHERE id = $3\n                    ))\n                    ORDER BY msg.timestamp DESC\n                    LIMIT 50\n                )\n                SELECT *\n                FROM recent_messages\n                ORDER BY timestamp ASC\n            ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "username"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "channel_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "channel_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "timestamp",
+        "type_info": "Timestamp",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "timestamp"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "content",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "messages",
+            "name": "content"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "48118936f4a20239e311d8e4b925f4919d3653239478336d0886c6e1cefe5ff3"
+}

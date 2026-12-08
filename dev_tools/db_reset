@@ -1,0 +1,12 @@
+#!/bin/bash
+# Wipe the debug database and recreate it from schema.sql. Starts it if needed.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/db_env.sh"
+
+"$ROOT/dev_tools/db_start" >/dev/null
+
+"$PG_BIN/dropdb" -h localhost -p "$DB_PORT" -U "$DB_USER" --if-exists "$DB_NAME"
+"$PG_BIN/createdb" -h localhost -p "$DB_PORT" -U "$DB_USER" "$DB_NAME"
+"$PG_BIN/psql" -q -h localhost -p "$DB_PORT" -U "$DB_USER" -d "$DB_NAME" \
+    -v ON_ERROR_STOP=1 -f "$ROOT/dev_tools/schema.sql"
+echo "Debug database '$DB_NAME' reset from schema.sql"

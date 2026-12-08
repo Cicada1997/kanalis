@@ -1,2 +1,4 @@
 #!/bin/bash
-cargo build --release --target aarch64-unknown-linux-gnu
+# Uses the committed .sqlx/ query cache, so no database is needed to build.
+# If this fails with "no cached data for this query", run dev_tools/db_prepare.
+SQLX_OFFLINE=true cargo build --release --target aarch64-unknown-linux-gnu

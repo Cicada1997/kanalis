@@ -1,0 +1,11 @@
+#!/bin/bash
+# Stop the local debug database. Data is kept in .dev-db/.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/db_env.sh"
+
+if pg_running; then
+    "$PG_BIN/pg_ctl" stop -D "$PGDATA" -m fast >/dev/null
+    echo "Debug database stopped"
+else
+    echo "Debug database is not running"
+fi

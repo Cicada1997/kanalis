@@ -1,0 +1,40 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "\n            SELECT c.id, c.name\n            FROM channels c\n            WHERE c.private = false\n            OR EXISTS (\n                SELECT 1\n                FROM channel_members cm\n                WHERE cm.channel_id = c.id\n                AND   cm.user_id = $1\n                AND   cm.access = true\n            )\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "channels",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "channels",
+            "name": "name"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "181df72fe98205d6defb367fd792a7506760e6d46224b51fca2298fd60a10644"
+}

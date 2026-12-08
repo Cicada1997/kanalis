@@ -1,0 +1,37 @@
+#!/bin/bash
+# Regenerate the sqlx offline query cache (.sqlx/) so the server can build without a database.
+# Run after adding/changing a query!/query_as! or editing schema.sql, then commit .sqlx/.
+#
+#   dev_tools/db_prepare           regenerate .sqlx/
+#   dev_tools/db_prepare --check   only verify .sqlx/ is up to date (fails if stale)
+#
+# Starts the debug database if needed and stops it again afterwards if it wasn't running before.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/db_env.sh"
+
+if ! command -v cargo-sqlx >/dev/null 2>&1; then
+    if [[ -x "$HOME/.cargo/bin/cargo-sqlx" ]]; then
+        export PATH="$HOME/.cargo/bin:$PATH"
+    else
+        echo "sqlx-cli not found. Install it with:" >&2
+        echo "  cargo install sqlx-cli@0.9.0 --locked --no-default-features --features postgres,rustls" >&2
+        exit 1
+    fi
+fi
+
+WAS_RUNNING=0
+pg_running && WAS_RUNNING=1
+
+cleanup() {
+    if [[ "$WAS_RUNNING" == 0 ]]; then
+        "$ROOT/dev_tools/db_stop" >/dev/null
+    fi
+}
+trap cleanup EXIT
+
+"$ROOT/dev_tools/db_start" >/dev/null
+
+cd "$ROOT"
+export DATABASE_URL="postgres://$DB_USER@localhost:$DB_PORT/$DB_NAME"
+export SQLX_OFFLINE=false
+cargo sqlx prepare --workspace "$@"
