@@ -10,7 +10,7 @@ use tokio::sync::{ mpsc };
 use serde::{ Serialize, Deserialize };
 use chrono::naive::NaiveDateTime;
 use regex::Regex;
- 
+
 use iced::widget::{ image, operation };
 use iced::Task;
 
@@ -20,7 +20,43 @@ pub static IMAGE_TAG: LazyLock<Regex> = LazyLock::new(||
     Regex::new(r"<image:([^>]+)>")
         .unwrap()
 );
-                
+
+#[derive(Debug, Clone)]
+pub enum ImageState {
+    Loading,
+    Loaded(image::Handle),
+    Failed,
+}
+
+/// Downloads an image and checks that the bytes are actually a decodable image
+/// before handing them to iced (which otherwise silently renders nothing).
+async fn fetch_image(url: String) -> Option<Vec<u8>> {
+    let result: Result<Vec<u8>, String> = async {
+        let client = reqwest::Client::builder()
+            .user_agent(concat!("kanalis/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .map_err(|e| e.to_string())?;
+
+        let response = client.get(&url).send().await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?;
+
+        let bytes = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
+
+        // Reads only the header: rejects HTML pages, error bodies and unsupported formats.
+        ::image::ImageReader::new(std::io::Cursor::new(&bytes))
+            .with_guessed_format()
+            .map_err(|e| e.to_string())?
+            .into_dimensions()
+            .map_err(|e| format!("not a valid image: {e}"))?;
+
+        Ok(bytes)
+    }.await;
+
+    result.map_err(|e| eprintln!("Failed to load image {url}: {e}")).ok()
+}
+
 #[derive(Debug, Default)]
 pub enum AuthStatus {
     LoggedIn,
@@ -49,7 +85,7 @@ pub struct State {
     pub user: Option<UserDetails>,
     pub current_channel: ChannelId,
     pub current_message: String,
-    pub image_cache: HashMap<String, image::Handle>,
+    pub image_cache: HashMap<String, ImageState>,
 
     // UI Components
     pub create_channel_modal: Option<CreateChannelModal>,
@@ -96,7 +132,7 @@ impl State {
                 Task::none()
             }
             ConnEvent::Exit(reason) => {
-                println!("exiting with reason: {:?}", reason);
+                println!("exiting with reason: {reason:?}");
                 std::process::exit(0)
             },
             ConnEvent::Packet(packet) => self.handle_server_packet(packet)
@@ -136,13 +172,11 @@ impl State {
                     if let Some(m) = caps.get(1) {
                         let url = m.as_str().to_string();
                         if !self.image_cache.contains_key(&url) {
+                            // Mark as loading so the same URL isn't fetched twice
+                            self.image_cache.insert(url.clone(), ImageState::Loading);
                             let url_clone = url.clone();
                             tasks.push(iced::Task::perform(
-                                async move {
-                                    reqwest::get(&url.clone()).await.ok()?
-                                        .bytes().await.ok()
-                                        .map(|b| b.to_vec())
-                                },
+                                fetch_image(url),
                                 move |bytes| ui::Message::ImageLoaded(url_clone, bytes)
                             ));
                         }
@@ -151,6 +185,12 @@ impl State {
                 self.messages.push(ChatMessage { id, user, channel_id, content, timestamp });
                 iced::Task::batch(tasks)
             }
+
+            ServerPacket::RemoveMessage { id } => {
+                self.messages.remove_by_id(id);
+                iced::Task::none()
+            }
+
             ServerPacket::Error { code, reason } => {
                 if matches!(code, protocol::Error::AuthFail) {
                     eprintln!("Invalid token. Restart with a working one.");
@@ -162,20 +202,50 @@ impl State {
         }
     }
 
-    fn fetch_messages(&mut self, channel_id: ChannelId) {
-        if let Some(ref sender) = self.sender {
-            let _ = sender.try_send(ClientPacket::GetChannelMessages {
-                channel_id: channel_id,
-                before: None,
-            }).inspect_err( |e| eprintln!("{:?}", e) );
-        } else { eprintln!("ERROR [fetch_messages()]: THIS FUNCTION IS UNREACHABLE AND SHOULD NOT BE USED WHEN A SENDER IS NOT SET") }
+    fn try_send(&mut self, packet: ClientPacket) {
+        let Some(ref sender) = self.sender else {
+            eprintln!("ERROR [try_send()]: THIS FUNCTION IS UNREACHABLE AND SHOULD NOT BE USED WHEN A SENDER IS NOT SET");
+            return
+        };
+
+        if let Err(e) = sender.try_send(packet) {
+            eprintln!("{e:?}");
+        }
+
+    }
+
+    fn fetch_messages(&mut self, channel_id: ChannelId, offset: u64) {
+        self.try_send(ClientPacket::GetChannelMessages {
+            channel_id: channel_id,
+            offset,
+        });
+    }
+
+    pub fn remove_message(&mut self, id: MessageId) {
+        self.try_send(ClientPacket::RemoveMessage { id });
     }
 
     pub fn switch_channel(&mut self, channel_id: ChannelId) {
         self.current_channel = channel_id;
         if matches!(self.messages.get(channel_id), None) {
-            self.fetch_messages(channel_id);
+            self.fetch_messages(channel_id, 0);
         }
+    }
+
+    pub fn load_more_messages(&mut self, channel_id: ChannelId) {
+        if let Some(ref sender) = self.sender {
+            let Some(channel) = self.messages.get(channel_id) else {
+                self.fetch_messages(channel_id, 0);
+                return;
+            };
+
+            let offset = channel.len() as u64;
+
+            let _ = sender.try_send(ClientPacket::GetChannelMessages {
+                channel_id: channel_id,
+                offset,
+            }).inspect_err( |e| eprintln!("{:?}", e) );
+        } else { eprintln!("ERROR [fetch_messages()]: THIS FUNCTION IS UNREACHABLE AND SHOULD NOT BE USED WHEN A SENDER IS NOT SET") }
     }
 
     pub fn channel_next(&mut self) {
@@ -208,7 +278,7 @@ impl State {
 
         let id = self.channels[next].id;
         self.switch_channel(id);
-    }    
+    }
 
     pub fn send_current_message(&mut self) {
         if self.current_message.trim().is_empty() { return; }
@@ -228,5 +298,5 @@ impl State {
         }
     }
 
-    
+
 }

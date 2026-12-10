@@ -4,20 +4,22 @@ pub mod member_bar;
 pub mod chat;
 pub mod auth;
 
-pub use create_channel_modal::CreateChannelModal; 
+pub use create_channel_modal::CreateChannelModal;
 
 use crate::state::{ State, AuthStatus };
 use crate::net::ConnEvent;
 
-use protocol::{ ChannelId, ClientPacket };
+use protocol::{ ChannelId, MessageId, ClientPacket };
 
-use iced::widget::{ text, operation };
+use iced::widget::{ text, operation, hover, container, center };
 use iced::{ Task, Length, Element };
 
 #[derive(Clone)]
 pub enum Message {
     SendMessage,
     UpdateMessage(String),
+
+    RemoveMessage { id: usize },
 
     SwitchChannel(ChannelId),
 
@@ -28,7 +30,7 @@ pub enum Message {
 
     LoginMessage(auth::LoginMessage),
     LoginResult(Result<String, String>),
-    
+
     ImageLoaded(String, Option<Vec<u8>>),
 
     FocusNext,
@@ -41,7 +43,7 @@ pub enum Message {
 pub fn update(state: &mut State, event: Message) -> Task<Message> {
     match event {
         Message::ConnMessage(conn_event) => state.apply_conn_event(conn_event),
-        
+
         Message::SwitchChannel(id) => {
             state.switch_channel(id);
             Task::none()
@@ -52,6 +54,11 @@ pub fn update(state: &mut State, event: Message) -> Task<Message> {
         }
         Message::SendMessage => {
             state.send_current_message();
+            Task::none()
+        }
+
+        Message::RemoveMessage { id } => {
+            state.remove_message(id as MessageId);
             Task::none()
         }
 
@@ -74,7 +81,7 @@ pub fn update(state: &mut State, event: Message) -> Task<Message> {
             state.auth_status = AuthStatus::LoggedIn;
             Task::none()
         }
-         
+
         Message::LoginResult(Err(_reason)) => {
             state.auth_status = AuthStatus::LoggedOut;
             Task::none()
@@ -85,11 +92,11 @@ pub fn update(state: &mut State, event: Message) -> Task<Message> {
             state.create_channel_modal = Some(CreateChannelModal::default());
             Task::none()
         }
-        
+
         Message::ModalMessage(modal_msg) => {
             if let Some(modal) = &mut state.create_channel_modal {
                 let action = modal.update(modal_msg);
-                
+
                 match action {
                     create_channel_modal::Action::Submit { name, private } => {
                         if let Some(ref sender) = state.sender {
@@ -108,12 +115,14 @@ pub fn update(state: &mut State, event: Message) -> Task<Message> {
 
         Message::ImageLoaded(url, Some(bytes)) => {
             let handle = iced::widget::image::Handle::from_bytes(bytes);
-            state.image_cache.insert(url, handle);
+            state.image_cache.insert(url, crate::state::ImageState::Loaded(handle));
             Task::none()
         }
 
-        // TODO: reload with "not-found" image
-        Message::ImageLoaded(_, None) => Task::none(),
+        Message::ImageLoaded(url, None) => {
+            state.image_cache.insert(url, crate::state::ImageState::Failed);
+            Task::none()
+        }
 
         Message::FocusNext => operation::focus_next(),
         Message::FocusPrevious => operation::focus_previous(),
@@ -132,14 +141,21 @@ pub fn update(state: &mut State, event: Message) -> Task<Message> {
 
 #[must_use]
 pub fn view(state: &State) -> Element<'_, Message> {
-    if let Some(modal) = &state.create_channel_modal {
-        modal.view().map(Message::ModalMessage)
-    } else {
-        match state.auth_status {
-            AuthStatus::LoggedIn => chat::server_view(state),
-            AuthStatus::Waiting => waiting_view(state),
-            AuthStatus::LoggedOut => state.auth.view(),
+    let main_view = match state.auth_status {
+        AuthStatus::LoggedIn => chat::server_view(state),
+        AuthStatus::Waiting => waiting_view(state),
+        AuthStatus::LoggedOut => state.auth.view(),
+    };
+
+    match &state.create_channel_modal {
+        Some(modal) => {
+            let modal = container(modal.view().map(Message::ModalMessage))
+                .style(container::bordered_box);
+
+            hover(main_view, center(modal))
+
         }
+        None => main_view
     }
 }
 

@@ -1,8 +1,3 @@
-
-
-
- 
-
 pub async fn login(username: String, password: String) -> Result<String, String> {
     let client = reqwest::Client::new();
     let resp = client.post("https://auth.kattmys.se/login")

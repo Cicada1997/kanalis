@@ -34,7 +34,7 @@ pub enum ClientPacket {
     AuthToken(String),
     GetChannelMessages {
         channel_id: ChannelId,
-        before: Option<MessageId>,
+        offset: u64,
     },
     CreateChannel {
         name: String,
@@ -44,6 +44,9 @@ pub enum ClientPacket {
         channel_id: ChannelId,
         content: String,
     },
+    RemoveMessage {
+        id: MessageId,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +100,10 @@ pub enum ServerPacket {
         channel_id: ChannelId,
         timestamp: NaiveDateTime,
         content: String,
+    },
+
+    RemoveMessage {
+        id: MessageId
     },
 
     // results //

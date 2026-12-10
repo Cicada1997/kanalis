@@ -31,7 +31,7 @@ impl Server {
 
     #[must_use]
     pub fn add_port<P>(mut self) -> Self
-    where 
+    where
         P: ServerPort + Send + 'static,
     {
         let client_channel = self.channel.subscribe();
@@ -58,7 +58,7 @@ impl Server {
 
     /// # Errors
     ///
-    /// Dramatic exits are returned as errors. 
+    /// Dramatic exits are returned as errors.
     #[warn(clippy::too_many_lines)]
     pub async fn serve(mut self) -> Result<()> {
         let database_url = env::var("DATABASE_URL")
@@ -66,7 +66,7 @@ impl Server {
 
         let pool = PgPoolOptions::new()
             .connect(&database_url).await?;
-        
+
         if self.serverports.is_empty() {
             return Err(anyhow!("No ports listening for clients, exiting..."));
         }
@@ -120,13 +120,33 @@ impl Server {
                                     self.channel.send(server_packet);
                                 }
 
-                                ClientPacket::GetChannelMessages { channel_id, before }  => {
+                                ClientPacket::RemoveMessage { id } => {
+                                    let pool = pool.clone();
+                                    let res = sqlx::query_scalar!(
+                                        r#"
+                                            DELETE FROM messages AS msg
+                                            WHERE msg.id = $1
+                                            AND msg.author_id = $2
+                                            RETURNING msg.id
+                                        "#,
+                                        id,
+                                        user.user_id,
+                                    )
+                                    .fetch_one(&pool);
+
+                                    if let Ok(id) = res.await {
+                                        self.broadcast_active(ServerPacket::RemoveMessage { id }).await;
+                                    }
+                                }
+
+
+                                ClientPacket::GetChannelMessages { channel_id, offset }  => {
                                     // TODO: implement cache
                                     let pool = pool.clone();
                                     let active_users = self.active_users.clone();
                                     tokio::spawn(async move {
                                         if let Some(reply_tx) = active_users.read().await.get(&user.user_id) {
-                                            send_messages_before(pool, reply_tx.clone(), channel_id, before, &user).await;
+                                            send_messages_before(pool, reply_tx.clone(), channel_id, offset, &user).await;
                                         } else {
                                             eprintln!("Unable to find user channel in active_users: {user:?}");
                                         }
@@ -208,6 +228,20 @@ impl Server {
                 }
             }
         }
+    }
+
+    pub async fn broadcast_active(&mut self, packet: ServerPacket) {
+        for (user_id, user_tx) in self.active_users.read().await.iter() {
+            let user_tx = user_tx.clone();
+            let packet = packet.clone();
+            let user_id = user_id.clone();
+            tokio::spawn(async move {
+                if let Err(e) = user_tx.send(packet.clone()).await {
+                    eprintln!("failed to broadcast to client(user_id: {user_id}): {e:?}\npacket: {packet:?}");
+                }
+            });
+        }
+
     }
 }
 

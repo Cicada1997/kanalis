@@ -1,10 +1,10 @@
 use crate::state::{ ChatMessage };
 
-use protocol::ChannelId;
+use protocol::{ ChannelId, MessageId };
 
 use std::collections::{ HashMap };
 
- 
+
 
 struct ChannelMessages {
     messages: Vec<ChatMessage>,
@@ -12,8 +12,8 @@ struct ChannelMessages {
 }
 
 impl ChannelMessages {
-    pub fn get(&self) -> &[ChatMessage] {
-        return self.messages.as_slice();
+    pub const fn get(&self) -> &[ChatMessage] {
+        self.messages.as_slice()
     }
 
     pub fn push(&mut self, message: ChatMessage) {
@@ -37,6 +37,10 @@ impl ChannelMessages {
         if !self.sorted {
             self.sort();
         }
+    }
+
+    pub fn remove_by_id(&mut self, id: MessageId) {
+        self.messages.retain(|msg| msg.id != id);
     }
 
     fn sort(&mut self) {
@@ -85,8 +89,14 @@ impl MessageHistory {
     pub fn extend_unchecked(&mut self, messages: &[ChatMessage], id: ChannelId) {
         let ch = self.channels.entry(id)
             .or_insert_with(|| ChannelMessages { messages: vec![], sorted: true });
-        
+
         ch.messages.extend(messages.iter().cloned());
         ch.sorted = false;
+    }
+
+    pub fn remove_by_id(&mut self, id: MessageId) {
+        for messages in self.channels.values_mut() {
+            messages.remove_by_id(id);
+        }
     }
 }

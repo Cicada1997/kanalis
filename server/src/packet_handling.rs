@@ -9,7 +9,6 @@ use protocol::{
     Member,
     Channel,
     ChannelId,
-    MessageId
 };
 
 use sqlx::postgres::PgPool;
@@ -43,7 +42,7 @@ pub async fn send_server_data(
         eprintln!("An error occured while transmitting data internally to the client handler: {e} (recipient: {user:?})");
         return Ok(())
     }
-    
+
     Ok(())
 }
 
@@ -97,7 +96,7 @@ pub async fn send_messages_before(
     pool:       PgPool,
     reply_tx:   tokio::sync::mpsc::Sender<ServerPacket>,
     channel_id: ChannelId,
-    before:     Option<MessageId>,
+    before:     u64,
     user:       &UserDetails,
 ) {
     // querys for 50 latest messages, optionally starting from a message with the id `before`, in
@@ -105,37 +104,56 @@ pub async fn send_messages_before(
     // channel is not public.
     let (messages_res, access_res) = tokio::join! {
         sqlx::query!(
-            r#"
-                WITH recent_messages AS (
-                    SELECT 
-                        msg.id, 
-                        u.username AS name, 
-                        msg.channel_id, 
-                        msg.timestamp, 
-                        msg.content
-                    FROM messages AS msg
-                    INNER JOIN channels AS ch ON ch.id = msg.channel_id
-                    LEFT JOIN channel_members AS ch_members 
-                        ON ch_members.channel_id = ch.id
-                        AND ch_members.user_id = $1
-                    INNER JOIN users AS u ON u.user_id = msg.author_id
-                    WHERE msg.channel_id = $2
-                    AND (ch_members.access = true OR ch.private = false)
-                    AND ($3::bigint IS NULL OR msg.timestamp < (
-                        SELECT timestamp FROM messages WHERE id = $3
-                    ))
-                    ORDER BY msg.timestamp DESC
-                    LIMIT 50
-                )
-                SELECT *
-                FROM recent_messages
-                ORDER BY timestamp ASC
+             r#"
+                SELECT
+                    msg.id,
+                    u.username AS name,
+                    msg.channel_id,
+                    msg.timestamp,
+                    msg.content
+                FROM messages AS msg
+                INNER JOIN channels AS ch ON ch.id = msg.channel_id
+                LEFT JOIN channel_members AS ch_members
+                    ON ch_members.channel_id = ch.id
+                    AND ch_members.user_id = $1
+                INNER JOIN users AS u ON u.user_id = msg.author_id
+                WHERE msg.channel_id = $2
+                AND (ch_members.access = true OR ch.private = false)
+                ORDER BY msg.timestamp DESC
+                LIMIT 10
+                OFFSET $3
             "#,
+            // r#"
+            //     WITH recent_messages AS (
+            //         SELECT
+            //             msg.id,
+            //             u.username AS name,
+            //             msg.channel_id,
+            //             msg.timestamp,
+            //             msg.content
+            //         FROM messages AS msg
+            //         INNER JOIN channels AS ch ON ch.id = msg.channel_id
+            //         LEFT JOIN channel_members AS ch_members
+            //             ON ch_members.channel_id = ch.id
+            //             AND ch_members.user_id = $1
+            //         INNER JOIN users AS u ON u.user_id = msg.author_id
+            //         WHERE msg.channel_id = $2
+            //         AND (ch_members.access = true OR ch.private = false)
+            //         AND ($3::bigint IS NULL OR msg.timestamp < (
+            //             SELECT timestamp FROM messages WHERE id = $3
+            //         ))
+            //         ORDER BY msg.timestamp DESC
+            //         LIMIT 50
+            //     )
+            //     SELECT *
+            //     FROM recent_messages
+            //     ORDER BY timestamp ASC
+            // "#,
             user.user_id,
             channel_id,
-            before as Option<i64>,
+            before as i64,
         )
-        .fetch_all(&pool),
+            .fetch_all(&pool),
 
         sqlx::query_scalar!(
             r#"
